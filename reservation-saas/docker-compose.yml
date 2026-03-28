@@ -1,0 +1,60 @@
+# ──────────────────────────────────────────────────────────────────
+# docker-compose.yml — Configuration Docker Compose
+#
+# Définit l'infrastructure de l'application avec 3 services :
+#  1. mongodb  — Base de données MongoDB (image officielle)
+#  2. backend  — API Node.js/Express (construit depuis ./backend)
+#  3. frontend — Application React/Vite (construit depuis ./frontend)
+#
+# Le backend attend que MongoDB soit prêt (healthcheck) avant de démarrer.
+# Le frontend attend que le backend soit démarré.
+# ──────────────────────────────────────────────────────────────────
+version: '3.8'
+
+services:
+  # ── Service MongoDB ─────────────────────────────────────────────
+  # Base de données NoSQL utilisée pour stocker les utilisateurs,
+  # les salles et les réservations
+  mongodb:
+    image: mongo:6  # Utilise l'image officielle MongoDB version 6
+    volumes:
+      - mongo_data:/data/db  # Volume persistant pour ne pas perdre les données au redémarrage
+    ports:
+      - "27017:27017"  # Expose le port MongoDB sur l'hôte (utile pour le debug)
+    # Vérification de santé : teste la connexion à MongoDB toutes les 10 secondes
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]  # Commande ping MongoDB
+      interval: 10s      # Intervalle entre les vérifications
+      timeout: 5s        # Temps maximum pour la réponse
+      retries: 5         # Nombre de tentatives avant de marquer comme "unhealthy"
+      start_period: 20s  # Temps d'attente avant la première vérification
+
+  # ── Service Backend (API) ───────────────────────────────────────
+  # Serveur Express/Node.js qui expose l'API REST sur le port 5000
+  backend:
+    build: ./backend  # Construit l'image Docker à partir du Dockerfile dans ./backend
+    ports:
+      - "5000:5000"  # Mappe le port 5000 du conteneur vers l'hôte
+    environment:
+      - MONGO_URI=mongodb://mongodb:27017/saas_db  # URI MongoDB (utilise le nom du service Docker)
+      - JWT_SECRET=change_me_in_production          # Clé secrète JWT (à changer en production !)
+      - PORT=5000                                    # Port d'écoute du serveur
+    depends_on:
+      mongodb:
+        condition: service_healthy  # Attend que MongoDB passe le healthcheck avant de démarrer
+
+  # ── Service Frontend (React/Vite) ──────────────────────────────
+  # Application web React servie par le serveur de développement Vite
+  frontend:
+    build: ./frontend  # Construit l'image Docker à partir du Dockerfile dans ./frontend
+    ports:
+      - "5173:5173"  # Port par défaut de Vite
+    environment:
+      - VITE_API_URL=http://localhost:5000/api  # URL de l'API backend (accessible depuis le navigateur)
+    depends_on:
+      - backend  # Attend que le backend soit démarré
+
+# ── Volumes persistants ──────────────────────────────────────────
+# Permet de conserver les données MongoDB entre les redémarrages des conteneurs
+volumes:
+  mongo_data:
